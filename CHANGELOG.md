@@ -4,6 +4,33 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Fixed (maintenance pass, CLI v0.30.0 → v0.31.0 — all 13 commits and the SDK range v0.36.0 → v0.39.0 read, every invocation's flags swept against `--help`, affected paths live-tested in Sandbox)
+
+- **`get_overdue_todos` claimed a complete list on the first 15.** Since basecamp/bc3#14519 Basecamp serves the overdue report a page at a time (15, 30, 50, then 100, most recently due first), and `reports overdue` reads only the first page; it has no `--page`. The tool always said `has_more: false`, so it reported 15 overdue to-dos on an account with 93. CLI v0.31.0 (basecamp-sdk#1100) now reports `data.meta { truncated, total_count }`. The tool reads it and returns `has_more: true` and `total`, and `next_page` points to `list_todos` with `overdue=true, all=true`, which returned all 93 (with a server-side assignee filter). When `project` or `assignee` is given, `page.note` says the filter only covered the first page: `assignee: "me"` found 2 there, against 27 overall.
+- **Mentions in to-do descriptions and documents silently became plain text.** `create_todo` told agents to write `[@Name](mention:SGID)` in a description. `todos create/update --description`, `files documents create` and `files update` never resolve mentions (basecamp-cli#1041 covers todos; documents behave the same), so the CLI stores an `<a>` with no `href` and says nothing. This is the same on v0.30.0, so it is not new. A bare `<bc-attachment sgid="…" content-type="application/vnd.basecamp.mention">` tag is passed through in Markdown and HTML and becomes a real mention (verified via `create_todo`). `create_todo`, `update_todo`, `create_document` and `update_document` now say so, and say where the SGID comes from (`people show`; `list_people` does not return it).
+
+### Verified correct, not a bug (CLI v0.31.0)
+
+- **Expanded mentions written back (#1046).** A document holding a mention, read with its avatar `<figure>` and written back through `update_document` with `format: "html"` three times, still holds one mention and one figure.
+- **Comments, messages and cards** still resolve `[@Name](mention:SGID)` into a mention.
+- **Markdown fold warning (#1030)**: the CLI no longer warns to use `--format html` for a `<details>` fold. Our tools never relayed that warning.
+- **`Person.client` (#1055, basecamp-sdk v0.39.0)** is now printed when it is `false`. People output is passed through untouched.
+- **`basecamp mcp` toolkit bump (#1045)** adds tool titles and `destructiveHint`, which is relevant to the retirement plan's note about destructive actions sharing a tool. Feed resubscribe (#1056), private-network OAuth (#1054), connect.json recovery (#1053) and the Codex plugin switch-off (#1059) don't touch commands this server calls.
+- The flag sweep found nothing missing (only its known false positives). Card step and document subcommands were checked by hand.
+- basecamp-cli#895, #896 and #897 still have no maintainer reply since the 2026-10-31 comments.
+
+### Security (dependencies)
+
+- `cross-spawn` 7.0.6 → 7.1.2 (GHSA-ghv9-86vm-4v8m): a lockfile-only update under the MCP SDK. The advisory covers spawning batch files on Windows.
+
+### Not wired up (CLI v0.31.0)
+
+- Schedule entry `--draft`, `--highlight` and `--join-url` (#1019), and `gauges list --projects` (#1049). These are reachable via `basecamp_run`; under the retirement plan this server gets fixes only.
+
+### Changed (CLI v0.31.0)
+
+- README floor set to v0.31.0. `get_overdue_todos` needs it to know whether the report was cut: on older CLIs it reports `has_more: false` on the first page, as before.
+
 ### Verified correct, not a bug (maintenance pass, CLI v0.26.0 → v0.30.0 — all 15 commits and the SDK range read, every invocation's flags swept against `--help`, affected paths live-tested in Sandbox)
 
 - **Assignment notifications (basecamp-cli#1034).** Basecamp tells a newly assigned person only when the request sends `notify: true`. `--notify` is now on `todos create`, `todos update`, `cards create`, `cards update` and `assign`. This server sends it nowhere, so assignments made here notify nobody (card steps excepted), as before. That is unchanged behavior, not a regression; see the open question in this pass's PR.

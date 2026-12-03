@@ -377,6 +377,13 @@ function pushFormat(args, format) {
   if (format) args.push("--format", format);
 }
 
+// Mentions in to-do descriptions and documents: the CLI does not resolve them there (basecamp-cli#1041
+// for todos; documents the same, verified on v0.30.0 and v0.31.0). [@Name](mention:SGID), person:ID and
+// @First.Last are stored as an <a> with no href, and nothing is reported. A bare <bc-attachment> tag is
+// passed through in Markdown and HTML alike, and Basecamp expands it into a mention.
+const MENTION_TAG_HINT = "For an @mention write the bare tag <bc-attachment sgid=\"SGID\" content-type=\"application/vnd.basecamp.mention\"></bc-attachment> " +
+  "(SGID = attachable_sgid from basecamp_run [\"people\", \"show\", \"<person id or name>\"]; list_people does not return it); the CLI does not convert [@Name](mention:SGID) or @Name here and stores plain text without saying so.";
+
 // A blank due date is refused here: `todos update --due "   "` clears an existing due date and
 // reports success (verified on CLI v0.17.0, whose #937 says such values are rejected — they are not).
 const dueString = z.string().refine((s) => s.trim() !== "", {
@@ -503,15 +510,14 @@ addTool("show_todo", "Show details of a specific todo",
 );
 
 addTool("create_todo",
-  "Create a new todo. " +
-  "For @mentions in description, use the format [@Name](mention:SGID) — requires no extra API calls.",
+  "Create a new todo. " + MENTION_TAG_HINT.replace("For an @mention", "For an @mention in description,"),
   {
     content: z.string().describe("Todo title"),
     project: z.string().describe("Project ID or name"),
     list: z.string().optional().describe("Todolist ID or name"),
     assignee: z.string().optional().describe("Assignee name, ID, or 'me'"),
     due: dueString.optional().describe("Due date: YYYY-MM-DD or natural language like 'next friday', 'tomorrow', '+3'"),
-    description: z.string().optional().describe("Extended description (Markdown, @mentions supported)"),
+    description: z.string().optional().describe("Extended description (Markdown; @mentions only as a bare <bc-attachment> tag, see above)"),
     format: formatParam,
   },
   async ({ content, project, list, assignee, due, description, format }) => {
@@ -551,7 +557,7 @@ addTool("update_todo", "Update an existing todo (title, assignee, due date, desc
     title: z.string().optional().describe("New title"),
     assignee: z.string().optional().describe("Assignee name, ID, or 'me'"),
     due: dueString.optional().describe("Due date (YYYY-MM-DD, natural language, or 'none' to clear)"),
-    description: z.string().optional().describe("Description (Markdown, or 'none' to clear)"),
+    description: z.string().optional().describe("Description (Markdown, or 'none' to clear). " + MENTION_TAG_HINT),
     format: formatParam,
   },
   async ({ id, title, assignee, due, description, format }) => {
@@ -1082,7 +1088,7 @@ addTool("list_documents",
 
 addTool("create_document",
   "Create a new document in a project's Docs & Files. " +
-  "Content supports Markdown. Omit folder to create in project root.",
+  "Content supports Markdown. Omit folder to create in project root. " + MENTION_TAG_HINT,
   {
     title: z.string().describe("Document title"),
     content: z.string().optional().describe("Document body (Markdown supported)"),
@@ -1107,7 +1113,7 @@ addTool("create_document",
 addTool("update_document",
   "Update an existing document's title or content. " +
   "Accepts a document ID or full Basecamp URL. " +
-  "Content supports Markdown and replaces the full body — not an append. Partial update (title only or content only) is supported.",
+  "Content supports Markdown and replaces the full body — not an append. Partial update (title only or content only) is supported. " + MENTION_TAG_HINT,
   {
     id: z.string().describe("Document ID or full Basecamp URL"),
     project: z.string().optional().describe("Project ID or name (required when passing a bare ID)"),
@@ -1299,7 +1305,9 @@ addTool("get_overdue_todos",
   "For your own overdue todos only, use get_assignments with scope='overdue' instead. " +
   "Use assignee to filter by person (name, ID, or 'me'), and project to scope to one project. " +
   "Returns { items, count, page } — each item has a `lateness` field: " +
-  "'under_a_week_late', 'over_a_week_late', 'over_a_month_late', or 'over_three_months_late'.",
+  "'under_a_week_late', 'over_a_week_late', 'over_a_month_late', or 'over_three_months_late'. " +
+  "Basecamp's overdue report holds only its first page (the 15 most recently due); page.has_more and page.total say when more exist, " +
+  "and project/assignee filter that page only. For every overdue todo use list_todos with overdue=true and all=true.",
   {
     project: z.string().optional().describe("Project ID or name"),
     assignee: z.string().optional().describe("Filter by assignee: person ID, full name, email, or 'me' (an ambiguous name is an error)"),
@@ -1312,7 +1320,7 @@ addTool("get_overdue_todos",
       try {
         const parsed = JSON.parse(raw);
         const items = flattenGroupedResponse(parsed.data ?? parsed, "lateness");
-        return ok(JSON.stringify({ items, count: items.length, page: { has_more: false } }, null, 2));
+        return ok(JSON.stringify({ items, count: items.length, page: overduePage(parsed, false) }, null, 2));
       } catch {
         return ok(raw);
       }
@@ -1344,9 +1352,25 @@ addTool("get_overdue_todos",
       );
     }
     const items = flattenGroupedResponse(filtered, "lateness");
-    return ok(JSON.stringify({ items, count: items.length, page: { has_more: false } }, null, 2));
+    return ok(JSON.stringify({ items, count: items.length, page: overduePage(envelope, true) }, null, 2));
   }
 );
+
+// Since basecamp/bc3#14519 Basecamp serves the overdue report a page at a time (15, 30, 50, 100),
+// latest first, and `reports overdue` reads only the first (no --page; CLI v0.31.0). Until v0.31.0
+// nothing said so and this tool claimed has_more: false on 15 of 93. The CLI now reports
+// data.meta { truncated, total_count }. `todos list --overdue --all` returns every overdue todo,
+// with a server-side --assignee, so that is where the rest is.
+function overduePage(envelope, filtered) {
+  const meta = envelope?.data?.meta ?? envelope?.meta;
+  if (!meta?.truncated) return { has_more: false };
+  return {
+    has_more: true,
+    ...(meta.total_count != null && { total: meta.total_count }),
+    next_page: "this report has no next page; use list_todos with overdue=true and all=true (plus assignee/project) for every overdue todo",
+    ...(filtered && { note: "project/assignee filtered only the report's first page, so matches beyond it are missing" }),
+  };
+}
 
 addTool("get_schedule",
   "Get everything upcoming across all projects. For a single project's schedule, use list_schedule_entries. " +

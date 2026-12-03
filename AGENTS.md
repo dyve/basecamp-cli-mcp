@@ -124,7 +124,7 @@ Single file: `src/index.js`. All tools registered with `addTool(name, descriptio
 
 **URLs:** most tools accept an ID or a Basecamp URL. Call `parse_url` first when you receive a URL — it is local-only (pure regex, no API call). For non-project resources, `basecamp show <URL>` fetches in one call without a separate `parse_url` step.
 
-**@mentions:** use `[@Name](mention:SGID)` — deterministic, no extra API calls.
+**@mentions:** use `[@Name](mention:SGID)` — deterministic, no extra API calls — in comments, messages and cards. To-do descriptions and documents do not resolve it ([basecamp-cli#1041](https://github.com/basecamp/basecamp-cli/issues/1041); documents verified the same on v0.31.0): it is stored as plain text with no warning. There, write the bare `<bc-attachment sgid="SGID" content-type="application/vnd.basecamp.mention"></bc-attachment>`, which Basecamp expands. The SGID is `attachable_sgid` from `people show`; `people list` does not return it.
 
 **`basecamp_run`:** last resort for operations without a specific tool: gauges, lineup, check-ins, webhooks, subscriptions, templates, accounts, schedule create/update, todos position/sweep, messages pin/publish, timesheet, forwards, boost/reactions, attachments download. Do not pass `--json` or `--md` — appended automatically.
 
@@ -233,7 +233,7 @@ Since CLI v0.10.0 the CLI ships its own MCP server (`basecamp mcp`: 17 gateway t
 - **#896:** mark rich-text fields in the model and run them through the CLI's Markdown conversion, with a `format` param.
 - **#897:** always return `{ results, next_page }`, with `next_page: null` when there is no `next` link.
 
-Re-check these issues for replies on each CLI maintenance pass.
+Re-check these issues for replies on each CLI maintenance pass, and [basecamp-cli#1041](https://github.com/basecamp/basecamp-cli/issues/1041) (mentions in to-do descriptions): once it closes, the `MENTION_TAG_HINT` workaround in `src/index.js` can go.
 
 Until #895 and #896 close: use `basecamp mcp --read-only` for reads and this server for writes. **This server gets fixes only — no new tools.** New CLI surface (`files move`, `subtasks`, message categories) is already in the gateway; do not wire it up here. Other gaps found, accepted as the cost of adopting: IDs only (no names, URLs or `me`), no local file upload, no bulk partial-success shape, plain-text errors with no `code`/`retryable`, destructive actions (`trash_project`, deletes) sharing a tool — and so a Desktop "always allow" — with reads.
 
